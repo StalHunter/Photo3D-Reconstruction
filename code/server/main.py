@@ -24,6 +24,14 @@ from processing import (
     validate_project
 )
 from project_locks import lock_project
+from reconstruction import (
+    ColmapConfigurationError,
+    ColmapPipeline,
+    ReconstructionError,
+    ReconstructionManager,
+    read_recent_logs,
+    resolve_colmap_executable
+)
 from storage import cleanup_stale_temporary_files
 from upload_limits import UploadRequestLimitMiddleware
 
@@ -49,6 +57,7 @@ MAX_UPLOAD_BATCH_SIZE = 500 * 1024 * 1024
 MAX_MULTIPART_OVERHEAD = 2 * 1024 * 1024
 MAX_UPLOAD_REQUEST_SIZE = MAX_UPLOAD_BATCH_SIZE + MAX_MULTIPART_OVERHEAD
 STALE_TEMP_FILE_AGE_HOURS = 24
+RECONSTRUCTION_MANAGER = ReconstructionManager()
 IMAGE_CONTENT_TYPES = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -67,7 +76,11 @@ async def app_lifespan(_app: FastAPI):
     )
     if removed_count:
         logger.info("Удалено устаревших временных файлов: %s", removed_count)
-    yield
+    recover_interrupted_reconstructions()
+    try:
+        yield
+    finally:
+        await RECONSTRUCTION_MANAGER.shutdown()
 
 
 # --------------------------------------------------
@@ -257,6 +270,13 @@ def read_project(project_id: str) -> dict:
     project.setdefault("processing_started_at", None)
     project.setdefault("processing_completed_at", None)
     project.setdefault("processing_error", None)
+    project.setdefault("processing_stage", None)
+    project.setdefault("processing_log_stage", None)
+    project.setdefault("reconstruction_started_at", None)
+    project.setdefault("reconstruction_completed_at", None)
+    project.setdefault("reconstruction_run_id", None)
+    project.setdefault("model_available", False)
+    project.setdefault("selected_sparse_model", None)
     project.setdefault("images", [])
     if not isinstance(project["images"], list):
         raise HTTPException(
@@ -291,6 +311,86 @@ def save_project(project: dict) -> None:
         ) from error
     finally:
         temporary_path.unlink(missing_ok=True)
+
+
+def clear_reconstruction_metadata(project: dict) -> None:
+    project["processing_stage"] = None
+    project["processing_log_stage"] = None
+    project["reconstruction_started_at"] = None
+    project["reconstruction_completed_at"] = None
+    project["reconstruction_run_id"] = None
+    project["model_available"] = False
+    project["selected_sparse_model"] = None
+
+
+def get_reconstruction_model_path(project_id: str) -> Path | None:
+    project_path = get_project_path(project_id)
+    reconstruction_path = project_path / "reconstruction"
+    dense_path = reconstruction_path / "dense"
+    model_path = dense_path / "meshed-poisson.ply"
+    if (
+        reconstruction_path.is_symlink()
+        or dense_path.is_symlink()
+        or model_path.is_symlink()
+    ):
+        return None
+    try:
+        if (
+            not model_path.is_file()
+            or model_path.stat().st_size == 0
+            or reconstruction_path.resolve().parent != project_path.resolve()
+            or dense_path.resolve().parent != reconstruction_path.resolve()
+            or model_path.resolve().parent != dense_path.resolve()
+        ):
+            return None
+    except (OSError, RuntimeError):
+        return None
+    return model_path
+
+
+def recover_interrupted_reconstructions() -> None:
+    try:
+        project_directories = list(PROJECTS_DIR.iterdir())
+    except OSError:
+        logger.exception("Не удалось проверить прерванные реконструкции")
+        return
+
+    for project_directory in project_directories:
+        project_id = project_directory.name
+        if (
+            not re.fullmatch(r"[a-f0-9]{32}", project_id)
+            or project_directory.is_symlink()
+            or not project_directory.is_dir()
+        ):
+            continue
+        try:
+            project = read_project(project_id)
+            if project.get("status") != "processing":
+                continue
+            try:
+                datetime.fromisoformat(project.get("processing_started_at"))
+            except (TypeError, ValueError):
+                project["processing_started_at"] = datetime.now().isoformat(
+                    timespec="seconds"
+                )
+            project["processing_completed_at"] = None
+            project["processing_error"] = None
+            transition_processing_status(
+                project,
+                "error",
+                "Сервер перезапустился во время реконструкции. Запустите её повторно."
+            )
+            project["processing_stage"] = "error"
+            project["reconstruction_completed_at"] = (
+                project["processing_completed_at"]
+            )
+            project["model_available"] = False
+            save_project(project)
+        except Exception:
+            logger.exception(
+                "Не удалось восстановить статус реконструкции проекта %s",
+                project_id
+            )
 
 
 def validate_image_filename(filename: str) -> None:
@@ -817,6 +917,7 @@ async def delete_project_image(
         ]
         if project.get("status") in {"completed", "error"}:
             transition_processing_status(project, "waiting")
+            clear_reconstruction_metadata(project)
 
         save_project(project)
         try:
@@ -873,6 +974,226 @@ async def prepare_project(
             "status": status if isinstance(status, str) else "invalid",
             **validation
         }
+
+
+@app.post(
+    "/api/projects/{project_id}/reconstruction",
+    status_code=202,
+    summary="Запустить COLMAP-реконструкцию",
+    description=(
+        "Проверяет фотографии проекта и ставит поэтапную COLMAP-реконструкцию "
+        "в фоновую очередь сервера."
+    ),
+    responses={
+        400: {"description": "Проект или фотографии не готовы к реконструкции."},
+        404: {"description": "Проект не найден."},
+        409: {"description": "Реконструкция уже выполняется."},
+        503: {"description": "COLMAP не настроен или недоступен."}
+    }
+)
+async def start_project_reconstruction(
+    project_id: str = APIPath(..., description="32-символьный идентификатор проекта.")
+):
+    async with lock_project(project_id):
+        project = read_project(project_id)
+        if project.get("status") == "processing":
+            raise HTTPException(
+                status_code=409,
+                detail="Реконструкция этого проекта уже выполняется."
+            )
+        active_project_id = RECONSTRUCTION_MANAGER.active_project_id
+        if active_project_id is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "На сервере уже выполняется другая реконструкция."
+                    if active_project_id != project_id
+                    else "Реконструкция этого проекта уже выполняется."
+                )
+            )
+
+        validation = await run_in_threadpool(
+            validate_project,
+            project,
+            get_project_path(project_id)
+        )
+        if not validation["ready"]:
+            errors = "; ".join(validation["errors"])
+            raise HTTPException(
+                status_code=400,
+                detail=f"Проект не готов к реконструкции: {errors}"
+            )
+
+        try:
+            executable = resolve_colmap_executable()
+        except ColmapConfigurationError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+
+        if not RECONSTRUCTION_MANAGER.reserve(project_id):
+            raise HTTPException(
+                status_code=409,
+                detail="На сервере уже выполняется другая реконструкция."
+            )
+
+        run_id = uuid.uuid4().hex
+        try:
+            transition_processing_status(project, "processing")
+            project["processing_stage"] = "queued"
+            project["processing_log_stage"] = None
+            project["reconstruction_started_at"] = (
+                project["processing_started_at"]
+            )
+            project["reconstruction_completed_at"] = None
+            project["reconstruction_run_id"] = run_id
+            project["model_available"] = False
+            project["selected_sparse_model"] = None
+            save_project(project)
+        except Exception:
+            RECONSTRUCTION_MANAGER.release_reservation(project_id)
+            raise
+
+        async def update_stage(stage: str) -> None:
+            async with lock_project(project_id):
+                current = read_project(project_id)
+                if current.get("status") != "processing":
+                    raise ReconstructionError(
+                        "Статус проекта изменился во время реконструкции."
+                    )
+                current["processing_stage"] = stage
+                current["processing_log_stage"] = stage
+                save_project(current)
+
+        async def complete_reconstruction(result: dict) -> None:
+            async with lock_project(project_id):
+                current = read_project(project_id)
+                if current.get("status") != "processing":
+                    raise ReconstructionError(
+                        "Не удалось зафиксировать завершение реконструкции."
+                    )
+                if get_reconstruction_model_path(project_id) is None:
+                    raise ReconstructionError(
+                        "Итоговая PLY-модель отсутствует или пуста."
+                    )
+                transition_processing_status(current, "completed")
+                current["processing_stage"] = "completed"
+                current["reconstruction_completed_at"] = (
+                    current["processing_completed_at"]
+                )
+                current["model_available"] = bool(result.get("model_available"))
+                current["selected_sparse_model"] = result.get(
+                    "selected_sparse_model"
+                )
+                save_project(current)
+
+        async def fail_reconstruction(description: str) -> None:
+            async with lock_project(project_id):
+                current = read_project(project_id)
+                if current.get("status") != "processing":
+                    return
+                transition_processing_status(
+                    current,
+                    "error",
+                    description[:2000] or "Неизвестная ошибка реконструкции."
+                )
+                current["processing_stage"] = "error"
+                current["reconstruction_completed_at"] = (
+                    current["processing_completed_at"]
+                )
+                current["model_available"] = False
+                current["selected_sparse_model"] = None
+                save_project(current)
+
+        pipeline = ColmapPipeline(
+            executable,
+            get_project_path(project_id),
+            run_id,
+            update_stage
+        )
+        try:
+            RECONSTRUCTION_MANAGER.launch_reserved(
+                project_id,
+                pipeline.run(),
+                complete_reconstruction,
+                fail_reconstruction
+            )
+        except Exception as error:
+            RECONSTRUCTION_MANAGER.release_reservation(project_id)
+            await fail_reconstruction(
+                f"Не удалось запустить фоновую задачу реконструкции: {error}"
+            )
+            raise HTTPException(
+                status_code=500,
+                detail="Не удалось поставить реконструкцию в очередь."
+            ) from error
+
+    return {
+        "project_id": project_id,
+        "status": "processing",
+        "stage": "queued",
+        "message": "Реконструкция поставлена в очередь."
+    }
+
+
+@app.get(
+    "/api/projects/{project_id}/reconstruction",
+    summary="Статус COLMAP-реконструкции",
+    description="Возвращает стадию, состояние, итоговую модель и последние строки лога."
+)
+async def get_project_reconstruction_status(
+    project_id: str = APIPath(..., description="32-символьный идентификатор проекта.")
+):
+    async with lock_project(project_id):
+        project = read_project(project_id)
+        project_path = get_project_path(project_id)
+        model_path = get_reconstruction_model_path(project_id)
+        model_available = (
+            project.get("status") == "completed"
+            and project.get("model_available") is True
+            and model_path is not None
+        )
+        stage = project.get("processing_stage")
+        log_stage = project.get("processing_log_stage")
+        recent_logs = read_recent_logs(
+            project_path,
+            project.get("reconstruction_run_id"),
+            log_stage if isinstance(log_stage, str) else stage
+        )
+        return {
+            "project_id": project_id,
+            "status": project.get("status", "waiting"),
+            "stage": stage if isinstance(stage, str) else None,
+            "processing_started_at": project.get("processing_started_at"),
+            "processing_completed_at": project.get("processing_completed_at"),
+            "processing_error": project.get("processing_error"),
+            "model_available": model_available,
+            "selected_sparse_model": project.get("selected_sparse_model"),
+            "active": RECONSTRUCTION_MANAGER.active_project_id == project_id,
+            "recent_logs": recent_logs
+        }
+
+
+@app.get(
+    "/api/projects/{project_id}/model",
+    response_class=FileResponse,
+    summary="Получить PLY-модель проекта",
+    description="Возвращает готовую PLY-модель по фиксированному пути проекта."
+)
+async def get_project_model(
+    project_id: str = APIPath(..., description="32-символьный идентификатор проекта.")
+):
+    async with lock_project(project_id):
+        project = read_project(project_id)
+        model_path = get_reconstruction_model_path(project_id)
+        if (
+            project.get("status") != "completed"
+            or project.get("model_available") is not True
+            or model_path is None
+        ):
+            raise HTTPException(
+                status_code=404,
+                detail="Готовая 3D-модель для этого проекта пока отсутствует."
+            )
+        return FileResponse(model_path, media_type="application/octet-stream")
 
 
 # --------------------------------------------------
@@ -945,6 +1266,13 @@ async def create_project(
             "processing_started_at": None,
             "processing_completed_at": None,
             "processing_error": None,
+            "processing_stage": None,
+            "processing_log_stage": None,
+            "reconstruction_started_at": None,
+            "reconstruction_completed_at": None,
+            "reconstruction_run_id": None,
+            "model_available": False,
+            "selected_sparse_model": None,
             "images": saved_images
         }
 
@@ -1027,6 +1355,7 @@ async def add_project_images(
         project["images"].extend(saved_images)
         if project.get("status") in {"completed", "error"}:
             transition_processing_status(project, "waiting")
+            clear_reconstruction_metadata(project)
 
         try:
             save_project(project)

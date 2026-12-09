@@ -794,6 +794,71 @@ body {
     gap: 15px;
 }
 
+.model-viewer {
+    position: relative;
+    height: 480px;
+    min-height: 320px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: #0d1119;
+}
+
+.model-viewer canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+}
+
+.model-loading,
+.model-error,
+.model-empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    text-align: center;
+    font-size: 13px;
+}
+
+.model-loading {
+    color: #aab8cc;
+}
+
+.model-error {
+    color: #ff9a9a;
+}
+
+.model-empty {
+    color: #aab8cc;
+}
+
+.model-viewer.model-unavailable canvas {
+    display: none;
+}
+
+.model-loading[hidden],
+.model-error[hidden],
+.model-empty[hidden] {
+    display: none;
+}
+
+.reconstruction-logs {
+    max-height: 220px;
+    overflow: auto;
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #101722;
+    color: #aab8cc;
+    font: 11px/1.5 Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 .photo-card {
     min-width: 0;
     overflow: hidden;
@@ -922,6 +987,10 @@ body {
     .photo-gallery {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 9px;
+    }
+
+    .model-viewer {
+        height: 340px;
     }
 
     .photo-preview img {

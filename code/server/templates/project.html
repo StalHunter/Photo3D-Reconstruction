@@ -6,6 +6,7 @@
     <title>Проект — сервер 3D-реконструкции</title>
     <link rel="stylesheet" href="/static/style.css">
     <script src="/static/project.js" defer></script>
+    <script type="module" src="/static/model-viewer.js?v=4"></script>
 </head>
 <body>
 <main class="main-content detail-content">
@@ -78,6 +79,22 @@
         </div>
     </section>
 
+    <section class="section details-panel" aria-labelledby="reconstruction-heading">
+        <div class="section-heading">
+            <div>
+                <h2 id="reconstruction-heading">Реконструкция COLMAP</h2>
+                <p>Запуск обработки фотографий выполняется по запросу и в фоновом режиме.</p>
+            </div>
+            <button class="primary-button" id="start-reconstruction" type="button" disabled>
+                Запустить реконструкцию
+            </button>
+        </div>
+        <div id="reconstruction-status" class="preparation-result" role="status" aria-live="polite">
+            Загрузка состояния реконструкции...
+        </div>
+        <pre id="reconstruction-logs" class="reconstruction-logs" hidden></pre>
+    </section>
+
     <section class="section">
         <div class="section-heading">
             <div>
@@ -87,6 +104,22 @@
         </div>
         <div id="photo-gallery" class="photo-gallery">
             <div class="empty-state">Загрузка фотографий...</div>
+        </div>
+    </section>
+
+    <section class="section" aria-labelledby="model-viewer-heading">
+        <div class="section-heading">
+            <div>
+                <h2 id="model-viewer-heading">3D-модель</h2>
+                <p>Вращение — перетаскивание, масштаб — колесо мыши, панорамирование — правая кнопка.</p>
+            </div>
+        </div>
+        <div id="model-viewer" class="model-viewer">
+            <div id="model-loading" class="model-loading" role="status" aria-live="polite">
+                Проверка наличия 3D-модели...
+            </div>
+            <div id="model-error" class="model-error" role="alert" hidden></div>
+            <div id="model-empty" class="model-empty" role="status" hidden></div>
         </div>
     </section>
 

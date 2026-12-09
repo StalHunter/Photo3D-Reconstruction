@@ -4,9 +4,22 @@ const statusNames = {
     completed: "Завершён",
     error: "Ошибка обработки"
 };
+const reconstructionStageNames = {
+    queued: "В очереди",
+    feature_extraction: "Извлечение признаков",
+    feature_matching: "Сопоставление признаков",
+    sparse_reconstruction: "Разреженная реконструкция",
+    image_undistortion: "Подготовка изображений",
+    patch_match_stereo: "Patch Match Stereo",
+    stereo_fusion: "Объединение облака точек",
+    poisson_meshing: "Создание Poisson-сетки",
+    completed: "Завершена",
+    error: "Ошибка"
+};
 
 const projectId = window.location.pathname.split("/").filter(Boolean).pop();
 let currentProject = null;
+let reconstructionPoll = null;
 
 function formatBytes(bytes) {
     if (!Number.isFinite(bytes) || bytes < 0) return "Размер неизвестен";
@@ -76,6 +89,20 @@ function uploadFiles(files, onProgress) {
     });
 }
 
+function setProjectProcessingControls(isProcessing) {
+    document.getElementById("delete-project").disabled = isProcessing;
+    document.getElementById("rename-button").disabled = isProcessing;
+    document.getElementById("add-files").disabled = isProcessing;
+    document.getElementById("add-button").disabled =
+        isProcessing || !document.getElementById("add-files").files.length;
+    document.getElementById("prepare-button").disabled = isProcessing;
+    document.querySelectorAll(".photo-card .danger-button").forEach(button => {
+        button.disabled = isProcessing;
+    });
+    document.getElementById("start-reconstruction").disabled =
+        isProcessing || !currentProject || !currentProject.images.length;
+}
+
 function renderProject(project) {
     currentProject = project;
     document.getElementById("project-details").hidden = false;
@@ -98,11 +125,10 @@ function renderProject(project) {
     }
     document.getElementById("processing-info").textContent = processingInfo;
     document.getElementById("rename-project").value = project.name;
-    document.getElementById("delete-project").disabled = false;
-    document.getElementById("prepare-button").disabled = false;
     document.getElementById("gallery-description").textContent =
         `Фотографий в проекте: ${project.images.length}`;
     renderGallery(project);
+    setProjectProcessingControls(project.status === "processing");
 }
 
 function renderGallery(project) {
@@ -168,9 +194,67 @@ async function loadProject() {
     try {
         const project = await requestJson(`/api/projects/${encodeURIComponent(projectId)}`);
         renderProject(project);
+        await refreshReconstructionStatus();
     } catch (error) {
         document.getElementById("project-title").textContent = "Проект недоступен";
         document.getElementById("photo-gallery").textContent = error.message;
+    }
+}
+
+function renderReconstructionStatus(status) {
+    const message = document.getElementById("reconstruction-status");
+    const isProcessing = status.status === "processing";
+    if (currentProject) currentProject.status = status.status;
+    const statusName = statusNames[status.status] || "Неизвестный статус";
+    const stageName = reconstructionStageNames[status.stage] || status.stage;
+
+    if (status.status === "error") {
+        message.textContent = `Ошибка реконструкции: ${
+            status.processing_error || "описание ошибки отсутствует."
+        }`;
+        message.className = "preparation-result message error";
+    } else if (status.status === "completed" && status.model_available) {
+        message.textContent = "Реконструкция завершена. 3D-модель готова.";
+        message.className = "preparation-result message success";
+    } else if (isProcessing) {
+        message.textContent = `Реконструкция выполняется. Этап: ${stageName || statusName}.`;
+        message.className = "preparation-result message uploading";
+    } else if (status.status === "completed") {
+        message.textContent = "Обработка завершена, но итоговая PLY-модель недоступна.";
+        message.className = "preparation-result message error";
+    } else {
+        message.textContent = "Реконструкция ещё не запускалась.";
+        message.className = "preparation-result";
+    }
+
+    const logs = document.getElementById("reconstruction-logs");
+    logs.textContent = Array.isArray(status.recent_logs)
+        ? status.recent_logs.join("\n")
+        : "";
+    logs.hidden = !logs.textContent;
+    setProjectProcessingControls(isProcessing);
+
+    window.dispatchEvent(new CustomEvent("reconstruction-status", { detail: status }));
+    if (isProcessing && reconstructionPoll === null) {
+        reconstructionPoll = window.setInterval(refreshReconstructionStatus, 2000);
+    } else if (!isProcessing && reconstructionPoll !== null) {
+        window.clearInterval(reconstructionPoll);
+        reconstructionPoll = null;
+    }
+}
+
+async function refreshReconstructionStatus() {
+    try {
+        const status = await requestJson(
+            `/api/projects/${encodeURIComponent(projectId)}/reconstruction`
+        );
+        renderReconstructionStatus(status);
+    } catch (error) {
+        setMessage(
+            document.getElementById("reconstruction-status"),
+            `Не удалось получить состояние реконструкции: ${error.message}`,
+            "error"
+        );
     }
 }
 
@@ -204,7 +288,9 @@ document.getElementById("rename-form").addEventListener("submit", async event =>
     } catch (error) {
         setMessage(document.getElementById("rename-message"), error.message, "error");
     } finally {
-        button.disabled = false;
+        button.disabled = Boolean(
+            currentProject && currentProject.status === "processing"
+        );
     }
 });
 
@@ -221,7 +307,9 @@ document.getElementById("delete-project").addEventListener("click", async event 
         window.location.assign("/#projects");
     } catch (error) {
         setMessage(document.getElementById("page-message"), error.message, "error");
-        button.disabled = false;
+        button.disabled = Boolean(
+            currentProject && currentProject.status === "processing"
+        );
     }
 });
 
@@ -243,7 +331,9 @@ addInput.addEventListener("change", () => {
             preview.appendChild(item);
         });
     }
-    addButton.disabled = files.length === 0;
+    setProjectProcessingControls(Boolean(
+        currentProject && currentProject.status === "processing"
+    ));
 });
 
 addButton.addEventListener("click", async () => {
@@ -275,14 +365,12 @@ addButton.addEventListener("click", async () => {
     } catch (error) {
         setMessage(message, error.message, "error");
     } finally {
-        addButton.disabled = addInput.files.length === 0;
-        addInput.disabled = false;
-        document.getElementById("delete-project").disabled = false;
-        document.getElementById("rename-button").disabled = false;
-        document.querySelectorAll(".photo-card .danger-button").forEach(button => {
-            button.disabled = false;
-        });
-        document.getElementById("prepare-button").disabled = false;
+        setProjectProcessingControls(Boolean(
+            currentProject && currentProject.status === "processing"
+        ));
+        addInput.disabled = Boolean(
+            currentProject && currentProject.status === "processing"
+        );
         progress.hidden = true;
         progressLabel.textContent = "";
     }
@@ -325,7 +413,36 @@ document.getElementById("prepare-button").addEventListener("click", async event 
     } catch (error) {
         result.textContent = error.message;
     } finally {
-        button.disabled = false;
+        button.disabled = Boolean(
+            currentProject && currentProject.status === "processing"
+        );
+    }
+});
+
+document.getElementById("start-reconstruction").addEventListener("click", async event => {
+    const button = event.currentTarget;
+    if (button.disabled) return;
+    button.disabled = true;
+    setMessage(
+        document.getElementById("reconstruction-status"),
+        "Проверка проекта и постановка реконструкции в очередь...",
+        "uploading"
+    );
+    try {
+        await requestJson(
+            `/api/projects/${encodeURIComponent(projectId)}/reconstruction`,
+            { method: "POST" }
+        );
+        await refreshReconstructionStatus();
+    } catch (error) {
+        setMessage(
+            document.getElementById("reconstruction-status"),
+            error.message,
+            "error"
+        );
+        setProjectProcessingControls(Boolean(
+            currentProject && currentProject.status === "processing"
+        ));
     }
 });
 
@@ -334,6 +451,13 @@ document.getElementById("close-preview").addEventListener("click", () => {
 });
 document.getElementById("photo-dialog").addEventListener("click", event => {
     if (event.target === event.currentTarget) event.currentTarget.close();
+});
+
+window.addEventListener("pagehide", () => {
+    if (reconstructionPoll !== null) {
+        window.clearInterval(reconstructionPoll);
+        reconstructionPoll = null;
+    }
 });
 
 loadProject();
