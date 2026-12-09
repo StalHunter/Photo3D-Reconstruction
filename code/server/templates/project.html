@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Проект — сервер 3D-реконструкции</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/project.js" defer></script>
+</head>
+<body>
+<main class="main-content detail-content">
+    <header class="topbar">
+        <div>
+            <a class="back-link" href="/#projects">← К списку проектов</a>
+            <div class="breadcrumb">Проекты / Подробная информация</div>
+            <h1 id="project-title">Загрузка проекта...</h1>
+        </div>
+        <button class="danger-button" id="delete-project" type="button" disabled>
+            Удалить проект
+        </button>
+    </header>
+
+    <div id="page-message" class="message" role="status" aria-live="polite"></div>
+
+    <section class="section details-panel" id="project-details" hidden>
+        <div class="section-heading">
+            <div>
+                <h2>Информация о проекте</h2>
+                <p>Параметры, фотографии и подготовка данных</p>
+            </div>
+            <span class="project-status" id="project-status"></span>
+        </div>
+        <dl class="details-grid">
+            <div><dt>Идентификатор</dt><dd id="project-id"></dd></div>
+            <div><dt>Создан</dt><dd id="project-created"></dd></div>
+            <div><dt>Фотографий</dt><dd id="project-image-count"></dd></div>
+            <div><dt>Состояние обработки</dt><dd id="processing-info"></dd></div>
+        </dl>
+        <form id="rename-form" class="rename-form">
+            <label for="rename-project">Название проекта</label>
+            <input id="rename-project" type="text" maxlength="80" required>
+            <button class="secondary-button" id="rename-button" type="submit">
+                Сохранить название
+            </button>
+        </form>
+        <div id="rename-message" class="message" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="section details-panel">
+        <div class="section-heading">
+            <div>
+                <h2>Добавить фотографии</h2>
+                <p>JPG, PNG или WEBP. Максимум 50 МБ на файл.</p>
+            </div>
+        </div>
+        <input id="add-files" type="file" accept="image/*" multiple>
+        <div id="add-preview" class="selected-files" aria-live="polite"></div>
+        <progress id="add-progress" class="upload-progress" max="100" value="0" hidden></progress>
+        <div id="add-progress-label" class="file-hint" aria-live="polite"></div>
+        <button class="primary-button" id="add-button" type="button" disabled>
+            Загрузить фотографии
+        </button>
+        <div id="add-message" class="message" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="section details-panel">
+        <div class="section-heading">
+            <div>
+                <h2>Подготовка к реконструкции</h2>
+                <p>Проверка файлов и метаданных без запуска обработки</p>
+            </div>
+            <button class="secondary-button" id="prepare-button" type="button" disabled>
+                Проверить готовность
+            </button>
+        </div>
+        <div id="preparation-result" class="preparation-result" aria-live="polite">
+            Проверка ещё не выполнялась.
+        </div>
+    </section>
+
+    <section class="section">
+        <div class="section-heading">
+            <div>
+                <h2>Фотографии проекта</h2>
+                <p id="gallery-description">Файлы, сохранённые на сервере</p>
+            </div>
+        </div>
+        <div id="photo-gallery" class="photo-gallery">
+            <div class="empty-state">Загрузка фотографий...</div>
+        </div>
+    </section>
+
+    <dialog id="photo-dialog" class="photo-dialog">
+        <div class="dialog-heading">
+            <span id="dialog-filename"></span>
+            <button class="secondary-button" id="close-preview" type="button">Закрыть</button>
+        </div>
+        <img id="dialog-image" alt="Предварительный просмотр фотографии">
+    </dialog>
+</main>
+</body>
+</html>

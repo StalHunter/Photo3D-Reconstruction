@@ -1,0 +1,209 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Сервер 3D-реконструкции</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+
+<body>
+
+<div class="app">
+
+    <aside class="sidebar">
+        <div class="logo">
+            <div class="logo-icon">3D</div>
+            <div>
+                <h2>3D-реконструкция</h2>
+                <span>ПАНЕЛЬ СЕРВЕРА</span>
+            </div>
+        </div>
+
+        <div class="menu-label">РАБОЧАЯ ОБЛАСТЬ</div>
+
+        <nav class="navigation">
+            <a href="/" class="nav-item active"><span>▦</span>Главная</a>
+            <a href="#new-project" class="nav-item"><span>＋</span>Новый проект</a>
+            <a href="#projects" class="nav-item"><span>⬡</span>Мои проекты</a>
+        </nav>
+
+        <div class="menu-label settings-label">СИСТЕМА</div>
+
+        <nav class="navigation">
+            <a href="#statistics" class="nav-item"><span>⚙</span>Статистика сервера</a>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <div class="server-indicator"></div>
+            <div>
+                <strong id="sidebar-server-status">Проверка сервера...</strong>
+                <span>Доступ по локальной сети</span>
+            </div>
+        </div>
+    </aside>
+
+
+    <main class="main-content">
+
+        <header class="topbar">
+            <div>
+                <div class="breadcrumb">Рабочая область / Главная</div>
+                <h1>Панель управления</h1>
+            </div>
+
+            <div class="server-status" id="server-status">
+                <span class="status-dot"></span>
+                <span id="server-status-label">ПРОВЕРКА</span>
+            </div>
+        </header>
+
+
+        <section class="welcome">
+            <div>
+                <div class="welcome-label">СИСТЕМА 3D-РЕКОНСТРУКЦИИ</div>
+                <h2>Добро пожаловать!</h2>
+                <p>
+                    Создавайте проекты, загружайте фотографии
+                    объектов и подготавливайте данные к трёхмерной реконструкции.
+                </p>
+            </div>
+            <div class="welcome-decoration">3D</div>
+        </section>
+
+
+        <section class="statistics" id="statistics">
+
+            <div class="stat-card">
+                <div class="stat-icon blue">▦</div>
+                <div class="stat-name">Всего проектов</div>
+                <div class="stat-value" id="project-count">—</div>
+                <div class="stat-description">Созданные проекты</div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon purple">▧</div>
+                <div class="stat-name">Фотографий</div>
+                <div class="stat-value" id="photo-count">—</div>
+                <div class="stat-description">Загружено на сервер</div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon green">◷</div>
+                <div class="stat-name">Занято фотографиями</div>
+                <div class="stat-value stat-value-small" id="storage-used">—</div>
+                <div class="stat-description">Место в папке проектов</div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon blue">◫</div>
+                <div class="stat-name">Свободно на диске</div>
+                <div class="stat-value stat-value-small" id="disk-free">—</div>
+                <div class="stat-description">На диске с данными сервера</div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon purple">◷</div>
+                <div class="stat-name">Сейчас обрабатывается</div>
+                <div class="stat-value" id="processing-count">—</div>
+                <div class="stat-description">Проекты со статусом «обработка»</div>
+            </div>
+
+        </section>
+
+
+        <!-- Создание проекта -->
+
+        <section class="section" id="new-project">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Новый проект</h2>
+                    <p>Создайте проект и загрузите фотографии объекта</p>
+                </div>
+            </div>
+
+            <form id="create-form" class="upload-panel">
+
+                <label for="project-name">Название проекта</label>
+                <input
+                    type="text"
+                    id="project-name"
+                    name="name"
+                    placeholder="Например: Моя коробка"
+                    maxlength="80"
+                    required
+                >
+
+                <label for="initial-files">Фотографии объекта</label>
+
+                <input
+                    type="file"
+                    id="initial-files"
+                    accept="image/*"
+                    multiple
+                    required
+                    aria-describedby="image-format-hint"
+                >
+
+                <div class="file-hint" id="image-format-hint">
+                    JPG, PNG или WEBP. Максимум 50 МБ на фотографию.
+                </div>
+
+                <div id="initial-preview" class="selected-files" aria-live="polite"></div>
+                <progress id="create-progress" class="upload-progress" max="100" value="0" hidden></progress>
+                <div id="create-progress-label" class="file-hint" aria-live="polite"></div>
+
+                <button type="submit" class="primary-button" id="create-button">
+                    Создать проект
+                </button>
+
+                <div id="create-message" class="message" role="status" aria-live="polite"></div>
+
+            </form>
+
+        </section>
+
+
+        <!-- Список проектов -->
+
+        <section class="section" id="projects">
+
+            <div class="section-heading">
+                <div>
+                    <h2>Мои проекты</h2>
+                    <p>Все проекты, сохранённые на сервере</p>
+                </div>
+
+                <button class="secondary-button" id="refresh-projects" type="button">
+                    Обновить
+                </button>
+            </div>
+
+            <div id="projects-list" class="projects-list">
+
+                <div class="empty-state">
+                    <div class="empty-icon">▦</div>
+                    <h3>Загрузка проектов...</h3>
+                </div>
+
+            </div>
+
+        </section>
+
+
+        <footer class="footer">
+            <span>Сервер 3D-реконструкции</span>
+            <span>Локальная панель управления</span>
+        </footer>
+
+    </main>
+
+</div>
+
+
+<script src="/static/dashboard.js" defer></script>
+
+</body>
+</html>

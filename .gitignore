@@ -1,0 +1,79 @@
+
+# =====================================
+# Python
+# =====================================
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# =====================================
+# Environment variables
+# =====================================
+.env
+.env.*
+!.env.example
+
+# =====================================
+# IDE
+# =====================================
+.vscode/
+.idea/
+
+# =====================================
+# Android / Gradle
+# =====================================
+.gradle/
+**/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+
+# =====================================
+# User photos and test datasets
+# =====================================
+uploads/
+data/
+datasets/
+test_data/
+test_images/
+input/
+photos/
+images/
+
+# =====================================
+# Reconstruction results
+# =====================================
+output/
+outputs/
+results/
+reconstruction_results/
+colmap_output/
+MeshroomCache/
+
+# COLMAP
+database.db
+sparse/
+dense/
+
+# Meshroom data and other testings
+code/other/
+
+# =====================================
+# Temporary files and logs
+# =====================================
+tmp/
+temp/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+*.docx
